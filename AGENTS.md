@@ -34,3 +34,9 @@
 - style: terse rules only, as in this file. No prose.
 - over limit: move area-specific rules to a local `AGENTS.md` in that area's directory.
 - link from parent to local: agent decides; keep it if the local rule is fundamental, drop it if narrow.
+
+## Hooks
+- copy `.claude/hooks/`, `.githooks/`, `.claude/settings.json` hook entry into every repo; enable: `git config core.hooksPath .githooks`.
+- comment law: git pre-commit `.claude/hooks/comment_law.py --staged` on every staged source file; `--no-verify` banned.
+- agent docs: `.claude/hooks/agent_docs_lint.py` runs on every agent write of AGENTS.md, CLAUDE.md, knowledge, skills; `--all` checks the repo.
+- a repo's own copy wins; keep hook rules and this file in step.
