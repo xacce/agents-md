@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""quest: the only way to create a quest issue (used by skill `quests`).
+
+  quest create --epic N --title TITLE --body-file FILE
+      creates the issue with label `quest`, attaches it as a sub-issue of epic N, prints its number
+
+The `quest` label set by hand (`gh issue create/edit --label quest`, `gh api .../labels`) is refused by
+.claude/hooks/quest_guard.py; this tool calls gh itself, outside the Bash tool, so the guard does not see it.
+The repo is `repo` of `.claude/stack.json`, else the repo `gh` resolves from the current folder.
+"""
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONF = HERE.parent / "stack.json"
+
+
+def gh(*args: str) -> str:
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"gh {' '.join(args[:3])}: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout.strip()
+
+
+def repo() -> str:
+    conf = json.loads(CONF.read_text()) if CONF.exists() else {}
+    return conf.get("repo") or gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+
+
+def create(epic: int, title: str, body_file: str) -> None:
+    REPO = repo()
+    labels = gh("issue", "view", str(epic), "-R", REPO, "--json", "labels", "--jq", "[.labels[].name] | join(\",\")")
+    if "epic" not in labels.split(","):
+        sys.exit(f"#{epic} has no label `epic`: a quest is a sub-issue of an epic")
+    if "need-accepted" not in labels.split(","):
+        sys.exit(f"#{epic} has no label `need-accepted`: its needs list is not accepted by the user, the epic is not taken into work")
+    url = gh("issue", "create", "-R", REPO, "--label", "quest", "--title", title, "--body-file", body_file)
+    number = url.rstrip("/").rsplit("/", 1)[-1]
+    issue_id = gh("api", f"repos/{REPO}/issues/{number}", "--jq", ".id")
+    gh("api", "-X", "POST", f"repos/{REPO}/issues/{epic}/sub_issues", "-F", f"sub_issue_id={issue_id}")
+    print(number)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="quest")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("create")
+    c.add_argument("--epic", type=int, required=True)
+    c.add_argument("--title", required=True)
+    c.add_argument("--body-file", required=True)
+    a = p.parse_args()
+    if a.cmd == "create":
+        create(a.epic, a.title, a.body_file)
+
+
+if __name__ == "__main__":
+    main()

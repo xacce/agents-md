@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+"""slot: the only way to get a git worktree in a repo that runs the quest process.
+
+Permanent warm worktrees (slots) live under a worktree root, optionally registered with a remote runner. A quest leases one slot,
+works only inside it, and releases it. A lease is bound to the Claude session that took it (CLAUDE_CODE_SESSION_ID + CLAUDE_PID):
+a dead session's slot is parked (WIP commit + push) and freed by the next `slot` call, and the hooks free a session's slots when
+it ends and refuse to stop a turn while a slot holds work already merged into main.
+
+  slot status                         who holds what, idle time, dirty state
+  slot acquire QUEST --issue N [--branch B] [--base REF] [--wait SECONDS] [--note TEXT]
+                                      lease a free slot for QUEST, switch it to branch B (default <branch_prefix><N>-<QUEST>); prints its path
+  slot release SLOT|QUEST [--park] [--delete-branch] [--force]
+                                      push the branch, detach the slot to origin/main, free it; --park commits uncommitted work as WIP
+  slot reclaim SLOT                   park + free a slot whose holder is gone or idle (master/user only)
+  slot retire PATH                    remove a worktree that is not a slot (clean and pushed only)
+  slot init                           create the slots that are missing
+  slot warm SLOT|all                  run the `warm` command in a free slot
+  slot hook pre|stop|end|prompt       Claude Code hook entry points (JSON on stdin)
+
+Config: `.claude/stack.json`, object `worktrees` (all keys optional) and object `remote` (absent = everything runs locally).
+  worktrees.root            worktree root, `~` expanded; default `<project>-wt`
+  worktrees.slots           slot count; default 3
+  worktrees.slot_prefix     slot dir prefix; default `slot-`
+  worktrees.branch_prefix   default branch prefix; default `quest/`
+  worktrees.idle_hours      idle time after which `reclaim` is allowed; default 24
+  worktrees.git_hooks_path  value of git `core.hooksPath` set on acquire; default: not touched
+  worktrees.trim            command run in a slot when it is freed (drop build leftovers)
+  worktrees.warm            command run in a free slot by `warm`
+  remote.exec               argv prefix that runs a command string on the runner in the same folder, e.g. ["runner"]
+  remote.register           argv that registers a new worktree, `{path}` `{name}` substituted
+  remote.unregister         argv that unregisters a worktree, `{name}` substituted
+  remote.list               argv whose output lists registered worktrees; remote.listed_marker (`{name}` substituted) is searched in it
+  remote.guard              {"regex": ..., "name": ...}: Bash commands matching the regex are blocked as a worktree command of the runner
+  remote.worktree_path      runner-side folder of the worktree copies; remote.path_sep joins it with a name (default `/`)
+  remote.label              name of the runner in messages; default `runner`
+  remote.remove_dir         command string removing a runner-side dir, `{path}` substituted; remote.list_dir lists one, `{path}` substituted
+The project folder is the main checkout of the repo the tool lives in (found through the git common dir).
+"""
+import argparse
+import contextlib
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def project_root() -> Path:
+    r = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        return Path(r.stdout.strip()).parent
+    return HERE.parents[1]
+
+
+PROJECT = project_root()
+CONF = json.loads((PROJECT / ".claude" / "stack.json").read_text()) if (PROJECT / ".claude" / "stack.json").exists() else {}
+WT = CONF.get("worktrees", {})
+REMOTE = CONF.get("remote", {})
+ROOT = Path(WT["root"]).expanduser() if "root" in WT else PROJECT.parent / f"{PROJECT.name}-wt"
+SLOT_PREFIX = WT.get("slot_prefix", "slot-")
+SLOTS = [f"{SLOT_PREFIX}{i}" for i in range(1, WT.get("slots", 3) + 1)]
+BRANCH_PREFIX = WT.get("branch_prefix", "quest/")
+STATE_DIR = ROOT / ".slots"
+STATE = STATE_DIR / "state.json"
+LOCK = STATE_DIR / "lock"
+LOG = STATE_DIR / "log"
+IDLE_HOURS = WT.get("idle_hours", 24)
+WAIT_STEP = 30
+TRIM = WT.get("trim", "")
+WARM = WT.get("warm", "")
+EXEC = REMOTE.get("exec", [])
+REMOTE_PATH = REMOTE.get("worktree_path", "")
+SEP = REMOTE.get("path_sep", "/")
+LABEL = REMOTE.get("label", "runner")
+try:
+    TOOL = "~/" + str((PROJECT / ".claude" / "tools" / "slot").relative_to(Path.home()))
+except ValueError:
+    TOOL = str(PROJECT / ".claude" / "tools" / "slot")
+
+EXIT_BUSY, EXIT_DIRTY, EXIT_DENIED, EXIT_GIT = 3, 4, 5, 6
+
+
+def now() -> float:
+    return time.time()
+
+
+def stamp(t: float) -> str:
+    return dt.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")
+
+
+def ago(t: float) -> str:
+    s = int(now() - t)
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m" if s >= 3600 else f"{s // 60}m"
+
+
+def die(code: int, msg: str):
+    print(f"slot: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def git(path: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    r = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        die(EXIT_GIT, f"git {' '.join(args)} in {path}: {r.stderr.strip() or r.stdout.strip()}")
+    return r
+
+
+def fill(argv: list[str], **kw: str) -> list[str]:
+    return [a.format(**kw) for a in argv]
+
+
+def remote(*argv: str, cwd: Path = PROJECT) -> subprocess.CompletedProcess:
+    """Run argv on the runner (`remote.exec` prefix) in cwd; without a runner the command string runs in a local shell."""
+    if EXEC:
+        return subprocess.run([*EXEC, *argv], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["sh", "-c", argv[0]], cwd=cwd, capture_output=True, text=True)
+
+
+def slot_path(name: str) -> Path:
+    return ROOT / name
+
+
+def log(event: str, **kw):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as f:
+        f.write(json.dumps({"t": stamp(now()), "event": event, **kw}, ensure_ascii=False) + "\n")
+
+
+@contextlib.contextmanager
+def locked():
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with LOCK.open("a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        state = json.loads(STATE.read_text()) if STATE.exists() else {}
+        before = json.dumps(state, sort_keys=True)
+        yield state
+        if json.dumps(state, sort_keys=True) != before:
+            tmp = STATE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False))
+            tmp.replace(STATE)
+
+
+def me() -> dict:
+    return {"session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "pid": int(os.environ.get("CLAUDE_PID", "0") or 0)}
+
+
+def holder_alive(lease: dict) -> bool:
+    pid = lease.get("pid") or 0
+    if not pid:
+        return True  # leased by hand (no session): only idle time can free it
+    try:
+        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace")
+    except OSError:
+        return False
+    return "claude" in cmd
+
+
+def dirty(path: Path) -> list[str]:
+    return [l for l in git(path, "status", "--porcelain").stdout.splitlines() if l.strip()]
+
+
+def head_branch(path: Path) -> str:
+    r = git(path, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def is_ancestor(path: Path, a: str, b: str) -> bool:
+    return git(path, "merge-base", "--is-ancestor", a, b, check=False).returncode == 0
+
+
+def merged(path: Path, lease: dict) -> bool:
+    """The quest pushed its branch and everything on it is on main (local or origin). A branch that only fast-forwarded to a newer
+    main was never pushed by the quest: not merged work."""
+    head = git(path, "rev-parse", "HEAD", check=False).stdout.strip()
+    if not head or head == lease.get("base_commit"):
+        return False
+    if git(path, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{lease['branch']}", check=False).returncode != 0:
+        return False
+    return any(is_ancestor(path, head, ref) for ref in ("main", "origin/main"))
+
+
+def park(path: Path, lease: dict):
+    """Commit uncommitted work as WIP on the quest branch and push the branch."""
+    branch = lease["branch"]
+    if not head_branch(path) and not dirty(path) and git(path, "rev-parse", "--verify", "--quiet", branch, check=False).returncode == 0:
+        return  # a free cut short after it detached: the branch was parked already
+    if head_branch(path) != branch:
+        die(EXIT_GIT, f"{path.name} is on '{head_branch(path) or 'detached HEAD'}', lease says '{branch}': fix by hand")
+    if dirty(path):
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "--no-verify", "-m", f"WIP quest {lease['quest']}: parked by `slot` when the slot was freed; not built, not reviewed")
+        log("parked", slot=path.name, quest=lease["quest"], branch=branch)
+    if git(path, "rev-parse", "HEAD").stdout.strip() != lease.get("base_commit") and not merged_ref(path, "HEAD"):
+        push(path, branch)
+
+
+def push(path: Path, branch: str):
+    up = git(path, "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}", check=False)
+    if up.returncode != 0:
+        git(path, "push", "-q", "-u", "origin", branch)
+        return
+    if git(path, "rev-list", "--count", f"{up.stdout.strip()}..{branch}").stdout.strip() != "0":
+        git(path, "push", "-q", "origin", branch)
+
+
+def neutral(path: Path):
+    git(path, "fetch", "-q", "origin", "main", check=False)
+    git(path, "switch", "-q", "--detach", "origin/main")
+
+
+def free(state: dict, name: str, path: Path, lease: dict, delete_branch: bool, why: str):
+    empty = git(path, "rev-parse", "HEAD").stdout.strip() == lease.get("base_commit")
+    neutral(path)
+    branch = lease["branch"]
+    if empty and git(path, "ls-remote", "--exit-code", "--heads", "origin", branch, check=False).returncode != 0:
+        git(path, "branch", "-q", "-D", branch, check=False)
+    elif branch and merged_ref(path, branch):
+        git(path, "branch", "-q", "-D", branch, check=False)
+        if delete_branch and git(path, "ls-remote", "--exit-code", "--heads", "origin", branch, check=False).returncode == 0:
+            git(path, "push", "-q", "origin", "--delete", branch, check=False)
+    trim(path, detached=why != "released")
+    state.pop(name, None)
+    log("released", slot=name, quest=lease["quest"], branch=branch, why=why)
+
+
+def trim(path: Path, detached: bool):
+    if not TRIM:
+        return
+    if detached:
+        argv = [*EXEC, TRIM] if EXEC else ["sh", "-c", TRIM]
+        subprocess.Popen(argv, cwd=path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    else:
+        remote(TRIM, cwd=path)
+
+
+def merged_ref(path: Path, branch: str) -> bool:
+    return any(is_ancestor(path, branch, ref) for ref in ("main", "origin/main"))
+
+
+def reap(state: dict) -> list[str]:
+    """Free slots whose holding session is gone: park its work, push, detach."""
+    out = []
+    for name, lease in list(state.items()):
+        if holder_alive(lease):
+            continue
+        path = slot_path(name)
+        park(path, lease)
+        free(state, name, path, lease, False, "holder session gone")
+        out.append(f"{name}: holder session gone, quest '{lease['quest']}' parked on {lease['branch']} and freed")
+    return out
+
+
+def find_lease(state: dict, key: str) -> tuple[str, dict]:
+    if key in state:
+        return key, state[key]
+    for name, lease in state.items():
+        if lease["quest"] == key:
+            return name, lease
+    die(EXIT_DENIED, f"no lease for '{key}' (slot name or quest)")
+
+
+def slugify(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_status(_a):
+    with locked() as state:
+        for line in reap(state):
+            print(line)
+        for name in SLOTS:
+            path = slot_path(name)
+            if not path.exists():
+                print(f"{name}: missing (slot init)")
+                continue
+            lease = state.get(name)
+            d = len(dirty(path))
+            if not lease:
+                print(f"{name}: free{'  DIRTY ' + str(d) + ' files' if d else ''}  at {git(path, 'rev-parse', '--short', 'HEAD').stdout.strip()}")
+                continue
+            idle = now() - lease["heartbeat"]
+            flags = []
+            if d:
+                flags.append(f"{d} uncommitted")
+            if merged(path, lease):
+                flags.append("MERGED: release it")
+            if idle > IDLE_HOURS * 3600:
+                flags.append("IDLE: reclaim allowed")
+            print(f"{name}: {lease['quest']} (issue #{lease['issue']}) branch {lease['branch']}  since {stamp(lease['acquired'])}  "
+                  f"idle {ago(lease['heartbeat'])}  session {lease['session'][:8] or 'by hand'}"
+                  + (f"  note: {lease['note']}" if lease.get("note") else "") + (f"  [{', '.join(flags)}]" if flags else ""))
+
+
+def cmd_acquire(a):
+    quest = slugify(a.quest)
+    if not quest:
+        die(EXIT_DENIED, "quest name is empty")
+    branch = a.branch or f"{BRANCH_PREFIX}{a.issue}-{quest}"
+    if WT.get("git_hooks_path"):
+        git(PROJECT, "config", "core.hooksPath", WT["git_hooks_path"])
+    deadline = now() + (a.wait or 0)
+    who = me()
+    while True:
+        with locked() as state:
+            for line in reap(state):
+                print(line)
+            for name, lease in state.items():
+                if lease["quest"] == quest:
+                    print(f"SLOT {name} {slot_path(name)} branch {lease['branch']} (already leased to this quest)")
+                    return
+            for name in SLOTS:
+                path = slot_path(name)
+                if name in state or not path.exists():
+                    continue
+                if dirty(path):
+                    log("skipped-dirty-free-slot", slot=name)
+                    print(f"slot: {name} is free but dirty, skipped; run `slot status` and clean it", file=sys.stderr)
+                    continue
+                git(path, "fetch", "-q", "origin")
+                taken = git(path, "worktree", "list", "--porcelain").stdout
+                if f"branch refs/heads/{branch}\n" in taken + "\n":
+                    die(EXIT_DENIED, f"branch {branch} is checked out in another worktree")
+                if git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
+                    git(path, "switch", "-q", branch)
+                elif git(path, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", check=False).returncode == 0:
+                    git(path, "switch", "-q", "-c", branch, "--track", f"origin/{branch}")
+                else:
+                    git(path, "switch", "-q", "-c", branch, a.base)
+                base_commit = git(path, "rev-parse", "HEAD").stdout.strip()
+                state[name] = {"quest": quest, "issue": a.issue, "branch": branch, "base_commit": base_commit,
+                               "session": who["session"], "pid": who["pid"], "note": a.note or "",
+                               "acquired": now(), "heartbeat": now()}
+                log("acquired", slot=name, quest=quest, issue=a.issue, branch=branch, session=who["session"])
+                print(f"SLOT {name} {path} branch {branch}")
+                where = f"build/test there with `{' '.join(EXEC)} '...'` ({LABEL}: {REMOTE_PATH}{SEP}{name})" if EXEC else "build/test there"
+                print(f"work only inside {path}; {where}")
+                return
+            holders = ", ".join(f"{n}: {l['quest']} (#{l['issue']}, idle {ago(l['heartbeat'])})" for n, l in sorted(state.items()))
+        if now() >= deadline:
+            die(EXIT_BUSY, f"all slots busy -> wait (--wait SECONDS) or ask the epic master; holders: {holders}")
+        time.sleep(WAIT_STEP)
+
+
+def cmd_release(a):
+    with locked() as state:
+        name, lease = find_lease(state, a.key)
+        if not a.force and lease["session"] and lease["session"] != me()["session"] and holder_alive(lease):
+            die(EXIT_DENIED, f"{name} is held by another live session ({lease['session'][:8]}); --force only by the epic master or user")
+        path = slot_path(name)
+        files = dirty(path)
+        if files and not a.park:
+            die(EXIT_DIRTY, f"{name} has uncommitted work ({len(files)} files): commit it, or --park to save it as WIP\n  "
+                + "\n  ".join(files[:20]))
+        park(path, lease)
+        free(state, name, path, lease, a.delete_branch, "released")
+        gone = a.delete_branch and git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{lease['branch']}", check=False).returncode != 0
+        print(f"{name} free, detached at origin/main; branch {lease['branch']} {'merged and deleted' if gone else 'pushed'}")
+
+
+def cmd_reclaim(a):
+    with locked() as state:
+        name, lease = find_lease(state, a.key)
+        idle = now() - lease["heartbeat"]
+        if holder_alive(lease) and idle < IDLE_HOURS * 3600 and not a.force:
+            die(EXIT_DENIED, f"{name}: holder alive and idle only {ago(lease['heartbeat'])} (< {IDLE_HOURS}h); --force only by the user")
+        path = slot_path(name)
+        park(path, lease)
+        free(state, name, path, lease, False, "reclaimed")
+        print(f"{name} reclaimed: quest '{lease['quest']}' parked on {lease['branch']}")
+
+
+def cmd_retire(a):
+    path = Path(a.path).expanduser().resolve()
+    if path.name in SLOTS and path.parent == ROOT:
+        die(EXIT_DENIED, "slots are permanent; free them with `slot release`")
+    if str(path) not in git(PROJECT, "worktree", "list", "--porcelain").stdout:
+        die(EXIT_DENIED, f"{path} is not a worktree of {PROJECT}")
+    files = dirty(path)
+    if files:
+        die(EXIT_DIRTY, f"{path} has uncommitted work ({len(files)} files); commit and push first")
+    branch = head_branch(path)
+    if branch:
+        push(path, branch)
+    git(PROJECT, "worktree", "remove", str(path))
+    if not REMOTE.get("unregister"):
+        log("retired", path=str(path), branch=branch)
+        print(f"{path.name}: removed (branch {branch or '-'} pushed)")
+        return
+    r = subprocess.run(fill(REMOTE["unregister"], name=path.name, path=str(path)), cwd=PROJECT, capture_output=True, text=True)
+    print((r.stdout + r.stderr).strip())
+    left = False
+    if REMOTE.get("remove_dir") and EXEC:
+        op = f"{REMOTE_PATH}{SEP}{path.name}"
+        for _ in range(3):  # a first pass often leaves files the runner still holds
+            remote(REMOTE["remove_dir"].format(path=op))
+            left = path.name in remote(REMOTE["list_dir"].format(path=REMOTE_PATH)).stdout
+            if not left:
+                break
+    log("retired", path=str(path), branch=branch)
+    print(f"{path.name}: removed (branch {branch or '-'} pushed); {LABEL} copy {'STILL THERE, retry' if left else 'deleted'}")
+
+
+def cmd_init(_a):
+    ROOT.mkdir(exist_ok=True)
+    registered = subprocess.run(REMOTE["list"], cwd=PROJECT, capture_output=True, text=True).stdout if REMOTE.get("list") else ""
+    for name in SLOTS:
+        path = slot_path(name)
+        if path.exists():
+            print(f"{name}: exists")
+            continue
+        marker = REMOTE.get("listed_marker", "\0").format(name=name)
+        if REMOTE.get("register") and marker not in registered:
+            r = subprocess.run(fill(REMOTE["register"], path=str(path), name=name), cwd=PROJECT, capture_output=True, text=True)
+            if r.returncode != 0:
+                die(EXIT_GIT, f"{' '.join(REMOTE['register'][:3])} {path}: {r.stderr.strip() or r.stdout.strip()}")
+        git(PROJECT, "fetch", "-q", "origin", "main")
+        git(PROJECT, "worktree", "add", "-q", "--detach", str(path), "origin/main")
+        log("created", slot=name)
+        print(f"{name}: created at {path} (cold: `slot warm {name}`)")
+
+
+def cmd_warm(a):
+    names = SLOTS if a.slot == "all" else [a.slot]
+    with locked() as state:
+        busy = [n for n in names if n in state]
+    if busy:
+        die(EXIT_BUSY, f"leased, not warmed: {', '.join(busy)}")
+    if not WARM:
+        die(EXIT_DENIED, "no `worktrees.warm` command in .claude/stack.json")
+    for name in names:
+        r = remote(WARM, cwd=slot_path(name))
+        tail = (r.stdout + r.stderr).strip().splitlines()[-3:]
+        print(f"{name}: exit {r.returncode}: " + " | ".join(tail))
+
+
+# ---------------------------------------------------------------- hooks
+
+GUARD = [
+    (re.compile(r"\bgit\b(?:\s+-C\s+\S+)?[^;&|\n]*?\bworktree\s+(?:add|move|remove|prune|repair)\b"), "git worktree"),
+    (re.compile(REMOTE.get("guard", {}).get("regex", r"(?!)")), REMOTE.get("guard", {}).get("name", "remote worktree")),
+    (re.compile(r"\bgit\b[^;&|\n]*?\b(?:switch|checkout)\b"), "branch switch"),
+]
+
+
+def in_slot(cwd: str) -> str:
+    for name in SLOTS:
+        p = str(slot_path(name))
+        if cwd == p or cwd.startswith(p + "/"):
+            return name
+    return ""
+
+
+def hook_pre(ev: dict):
+    tool, inp = ev.get("tool_name", ""), ev.get("tool_input", {}) or {}
+    if tool == "EnterWorktree":
+        block(f"worktrees come only from `{TOOL} acquire`; EnterWorktree is forbidden here")
+    if tool in ("Agent", "Task") and inp.get("isolation") == "worktree":
+        block("Agent isolation 'worktree' is forbidden: lease a slot (`slot acquire`) and give the agent its path")
+    if tool != "Bash":
+        return
+    cmd = inp.get("command", "")
+    for rx, what in GUARD[:2]:
+        if rx.search(cmd):
+            block(f"{what} is forbidden: worktrees come only from `{TOOL}` (acquire/release/status)")
+    slot_cmd = in_slot(ev.get("cwd", "")) or re.search(re.escape(ROOT.name) + "/" + re.escape(SLOT_PREFIX) + r"\d", cmd)
+    if slot_cmd and GUARD[2][0].search(cmd) and not re.search(r"\bcheckout\b[^;&|\n]*\s--(?:\s|$)", cmd):
+        block("a slot stays on its quest branch: no git switch/checkout of branches inside a slot (files: `git restore`)")
+
+
+def block(msg: str):
+    print(msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def touch(session: str):
+    with locked() as state:
+        for lease in state.values():
+            if lease["session"] == session:
+                lease["heartbeat"] = now()
+
+
+def hook_stop(ev: dict):
+    session = ev.get("session_id", "")
+    if not session:
+        return
+    touch(session)
+    if ev.get("stop_hook_active"):
+        return
+    with locked() as state:
+        done = [(n, l) for n, l in state.items() if l["session"] == session and merged(slot_path(n), l) and not dirty(slot_path(n))]
+    if done:
+        block("this session holds slots whose work is merged into main; free them now: "
+              + "; ".join(f"`{TOOL} release {n} --delete-branch` ({l['quest']})" for n, l in done))
+
+
+def hook_end(ev: dict):
+    session = ev.get("session_id", "")
+    if not session:
+        return
+    with locked() as state:
+        for name, lease in list(state.items()):
+            if lease["session"] == session:
+                path = slot_path(name)
+                park(path, lease)
+                free(state, name, path, lease, False, "session ended")
+                print(f"slot: {name} freed at session end (quest '{lease['quest']}', branch {lease['branch']} pushed)", file=sys.stderr)
+
+
+def cmd_hook(a):
+    try:
+        ev = json.load(sys.stdin)
+    except (json.JSONDecodeError, ValueError):
+        return
+    {"pre": hook_pre, "stop": hook_stop, "end": hook_end, "prompt": lambda e: touch(e.get("session_id", ""))}[a.kind](ev)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="slot", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status").set_defaults(fn=cmd_status)
+    s = sub.add_parser("acquire")
+    s.add_argument("quest")
+    s.add_argument("--issue", type=int, required=True)
+    s.add_argument("--branch")
+    s.add_argument("--base", default="origin/main")
+    s.add_argument("--wait", type=int, default=0, help="seconds to wait for a free slot")
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_acquire)
+    s = sub.add_parser("release")
+    s.add_argument("key")
+    s.add_argument("--park", action="store_true")
+    s.add_argument("--delete-branch", action="store_true")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(fn=cmd_release)
+    s = sub.add_parser("reclaim")
+    s.add_argument("key")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(fn=cmd_reclaim)
+    s = sub.add_parser("retire")
+    s.add_argument("path")
+    s.set_defaults(fn=cmd_retire)
+    sub.add_parser("init").set_defaults(fn=cmd_init)
+    s = sub.add_parser("warm")
+    s.add_argument("slot")
+    s.set_defaults(fn=cmd_warm)
+    s = sub.add_parser("hook")
+    s.add_argument("kind", choices=["pre", "stop", "end", "prompt"])
+    s.set_defaults(fn=cmd_hook)
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
