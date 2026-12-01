@@ -24,7 +24,7 @@ description: Needs gate for any product area - a blind pass (no code) and a dire
 - needs list: one issue, label `needs`, sub-issue of the epic; in the user's language, plain words for a human.
 - needs list content: per need why and what we want to make; no module, type or file names.
 - chat: what changed in the task set, short, plus the product choices the merge lists that the code and the recorded decisions do not answer; none -> none in chat.
-- `need-accepted` on the epic = the user accepted its needs list; set by the user only, never by an agent; without it the epic is not taken into work.
+- `need-accepted` on the epic = the user accepted its needs list in chat; set only by `.claude/tools/quest accept --epic N`; without it the epic is not taken into work.
 
 ## after
 - the set of an epic with `need-accepted` goes to skill `quests` (quests, acceptance lines, acceptance tests).

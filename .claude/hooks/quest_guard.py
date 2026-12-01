@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse guard: the `quest` label is set only by `.claude/tools/quest` (skill `quests`); `need-accepted` only by the user.
+"""PreToolUse guard: the `quest` label is set only by `.claude/tools/quest` (skill `quests`); `need-accepted` only by `quest accept` on the user's word in chat.
 
 Refuses Bash commands that add, remove or edit the `quest` label through gh; exit 2 = blocked.
 """
@@ -29,7 +29,7 @@ def main() -> int:
     cmd = (event.get("tool_input") or {}).get("command", "")
     if (GH_ISSUE.search(cmd) and LABEL_FLAG.search(cmd)) or GH_API_LABELS.search(cmd) or GH_LABEL.search(cmd):
         print(f"quests are created only by skill `quests` via `{TOOL} create`; "
-              "the `quest` label is never set, removed or edited by hand; `need-accepted` is set by the user only", file=sys.stderr)
+              f"the `quest` label is never set, removed or edited by hand; `need-accepted` only via `{TOOL} accept --epic N` on the user's acceptance in chat", file=sys.stderr)
         return 2
     return 0
 

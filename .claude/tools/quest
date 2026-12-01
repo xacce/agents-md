@@ -3,6 +3,8 @@
 
   quest create --epic N --title TITLE --body-file FILE
       creates the issue with label `quest`, attaches it as a sub-issue of epic N, prints its number
+  quest accept --epic N
+      sets `need-accepted` on epic N; run only on the user's acceptance of its needs list in chat
 
 The `quest` label set by hand (`gh issue create/edit --label quest`, `gh api .../labels`) is refused by
 .claude/hooks/quest_guard.py; this tool calls gh itself, outside the Bash tool, so the guard does not see it.
@@ -44,6 +46,15 @@ def create(epic: int, title: str, body_file: str) -> None:
     print(number)
 
 
+def accept(epic: int) -> None:
+    REPO = repo()
+    labels = gh("issue", "view", str(epic), "-R", REPO, "--json", "labels", "--jq", "[.labels[].name] | join(\",\")")
+    if "epic" not in labels.split(","):
+        sys.exit(f"#{epic} has no label `epic`")
+    gh("issue", "edit", str(epic), "-R", REPO, "--add-label", "need-accepted")
+    print(f"#{epic}: need-accepted")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="quest")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -51,9 +62,13 @@ def main() -> None:
     c.add_argument("--epic", type=int, required=True)
     c.add_argument("--title", required=True)
     c.add_argument("--body-file", required=True)
+    ac = sub.add_parser("accept")
+    ac.add_argument("--epic", type=int, required=True)
     a = p.parse_args()
     if a.cmd == "create":
         create(a.epic, a.title, a.body_file)
+    elif a.cmd == "accept":
+        accept(a.epic)
 
 
 if __name__ == "__main__":

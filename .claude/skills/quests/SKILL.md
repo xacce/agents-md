@@ -12,7 +12,7 @@ description: Prepare an epic before work starts - split it into quests and tasks
 
 ## who creates
 - a quest is created only here: `.claude/tools/quest create --epic N --title T --body-file F` (label + sub-issue).
-- refused without label `need-accepted` on the epic; that label is set by the user only.
+- refused without label `need-accepted` on the epic; that label is set only by `.claude/tools/quest accept --epic N` on the user's acceptance in chat.
 - banned for any other agent: setting, removing or editing the `quest` label (guard `.claude/hooks/quest_guard.py`).
 
 ## quest
