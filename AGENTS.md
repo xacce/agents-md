@@ -1,42 +1,28 @@
-## Epics, quests
-- epic: issue + branch `epic/<N>-<name>` from main; creating agent splits it into quests.
-- quest: issue (label `quest`, sub-issue of epic) = task sequence = branch `quest/<N>-<name>` from epic branch.
-- merge: quest -> epic (quest agent, at handoff) -> main (consumer).
-- handoff: quest tasks closed, code pushed, quest merged into epic, quest branch deleted, issue closed.
-- side findings (improvements, unrelated bugs, tails): one issue each, filed at handoff.
+- owns: the shared agent stack (rules, skills, hooks, tools) that product repos copy; this repo is the source of every file of it
+- stack files, install, config, hook wiring: `.claude/AGENTS.md`
 
-## Tests
-- one size tag per test: `fast` <1 s, `slow` ≤10 s, `very-slow` >10 s; sizes run separately.
-- quest: run `fast` only; new `slow` test: run once alone; slow suite: no.
-- epic -> main: run slow suite first.
-- `very-slow`: write/run on user request only.
-- GOLDEN: never fit results to tests: red test = report as is; no tuning, rule or patch to turn it green.
-- GOLDEN: runtime code never bends to tests: no conditions, flags or paths for test situations.
+## epics and quests
+- epic = an issue (label `epic`); its master splits it into quests, leases slots, briefs quest agents, verifies, merges, frees slots; never edits code in a slot
+- epic flow: skill `needs` -> label `need-accepted` on the epic (set by the user only) -> skill `quests` -> slots -> skill `accept` per quest -> epic end
+- no epic is taken into work without `need-accepted`; `quest create` refuses without it
+- quest = one issue (label `quest`, sub-issue of the epic) = one agent = one slot = one branch `quest/<N>-<name>` from main
+- a quest is created only by skill `quests` (`.claude/tools/quest`); the `quest` label by hand is blocked by hook
+- worktrees: only slots leased by `.claude/tools/slot`; any other worktree is blocked by hook; work only inside the slot; never switch branch in a slot
+- all slots busy: wait or ask the master; never work elsewhere; at most as many quests at once as slots
+- epics are planned for the slots and for calls: quests keep all slots busy, no long chain of one, a quest sized by the calls of its agent
+- accept: skill `accept` accepts a quest in its own branch; fix list = the whole branch in one pass; a small fix round is accepted by the master by its diff
+- finish: main merged into the quest branch in its slot, built, tested, pushed; the master fast-forwards main (`git merge --ff-only`), then frees the slot
+- a slot is always freed: hooks park and free it when its session ends; idle slots are reclaimed
+- side findings (improvements, unrelated bugs, tails): one plain issue each, linked from the quest
 
-## Size limits
-- file ≤600 lines.
-- build unit (crate/package/assembly/library) ≤10,000 lines.
-- split by responsibility: one purpose per part, name = content. Banned: `part1`/`part2`, `utils`/`misc` dumps, cuts through one piece of logic.
-- split = architecture task, not a cut to fit the limit: first define parts — what each owns, its interface, dependency direction; then move code.
-- trace of one part inside another (wrapper, re-export, alias, copy, leftover field/import, "moved to" comment) = wrong boundary: redesign the boundary, don't patch it.
-- deliberate exceptions: facade/public-API re-exports.
+## tests
+- a quest runs only its own tests and tests of changed units; no full runs; heavy (>= 1 s, marked and named heavy) never
+- epic end: size and comment pass on main (delete, split), then handover: full build, full tests, heavy split over free slots in parallel
+- red test = reported as is; never fit results to tests; runtime code never bends to tests (no conditions, flags, paths for tests)
+- no mockup in tests: test data passes through the product's own pipeline; a missing pipeline is built, never mocked
+- a feature is accepted only through a direct path through the product, start to end, covering all it declares
 
-## Comments
-- no file header comments.
-- English only; no Cyrillic.
-- no comment restating code; comment only what code can't say: why, invariant, non-obvious constraint.
-- ≤2 lines per comment.
-- terse, as in this file; no prose.
-- comment lines ≤5% of file lines.
-
-## AGENTS.md maintenance
-- any AGENTS.md ≤200 lines.
-- style: terse rules only, as in this file. No prose.
-- over limit: move area-specific rules to a local `AGENTS.md` in that area's directory.
-- link from parent to local: agent decides; keep it if the local rule is fundamental, drop it if narrow.
-
-## Hooks
-- copy `.claude/hooks/`, `.githooks/`, `.claude/settings.json` hook entry into every repo; enable: `git config core.hooksPath .githooks`.
-- comment law: git pre-commit `.claude/hooks/comment_law.py --staged` on every staged source file; `--no-verify` banned.
-- agent docs: `.claude/hooks/agent_docs_lint.py` runs on every agent write of AGENTS.md, CLAUDE.md, knowledge, skills; `--all` checks the repo.
-- a repo's own copy wins; keep hook rules and this file in step.
+## size and comments
+- file <= 1000 lines, build unit <= 10,000 lines; split by responsibility, not by cutting
+- comments: only what code can't say; <= 2 lines each, <= 5% of lines; English only; no file header comments
+- size and comment law are never quest findings; they are checked at the epic end pass only
