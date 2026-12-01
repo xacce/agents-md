@@ -1,132 +1,130 @@
 #!/usr/bin/env python3
-"""Comment law of AGENTS.md `## Comments`, checked on source files.
+"""Comment law of the review skill rules.md `## comments`, checked on source files.
 
-Usage: comment_law.py --staged      (git pre-commit: staged files, staged content)
+Usage: comment_law.py --staged      (staged files, staged content)
        comment_law.py FILE...       (files on disk)
 Exit 1 with one line per violation; 0 when clean.
-Counted: line and block comments. Not counted: doc comments (`///`, `//!`, `/** */`, `/*! */`, `---@`, docstrings).
-Rules: no file header, no Cyrillic, <= 2 lines per comment, comment lines <= 5% of file lines; `SAFETY` blocks exempt.
+Counted: line comments and block comments. Not counted: doc comments (docs).
+Config: object `comment_law` of `.claude/stack.json`; without it no file is checked.
+  extensions        file suffixes checked, e.g. [".rs"]
+  line              line comment marker; default `//`
+  block             [open, close] block comment markers; default ["/*", "*/"]
+  doc_prefixes      line doc comment prefixes; default ["///", "//!"]
+  block_doc_prefixes  block doc comment prefixes; default ["/**", "/*!"]
+  exempt_prefix     a comment block starting with it may exceed max_block; default `SAFETY`
+  non_english       regex of characters banned in comments; default Cyrillic
+  non_english_label name of those characters in messages; default `non-English character`
+  ratio             max share of comment lines; default 0.05
+  max_block         max lines of one comment; default 2
 """
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-RATIO = 0.05
-MAX_BLOCK = 2
-CYR = re.compile("[\u0400-\u04FF]")
-
-SLASH = {"line": "//", "doc": ("///", "//!"), "block": ("/*", "*/"), "block_doc": ("/**", "/*!")}
-HASH = {"line": "#", "doc": (), "block": None, "block_doc": ()}
-PY = {**HASH, "triple": True}
-DASH = {"line": "--", "doc": ("---",), "block": ("--[[", "]]"), "block_doc": ("--[[[",)}
-STYLES = {
-    **dict.fromkeys(["rs", "c", "h", "cc", "cpp", "hpp", "cs", "go", "java", "kt", "kts", "swift",
-                     "js", "jsx", "ts", "tsx", "mjs", "cjs", "scala", "dart", "zig", "hlsl", "glsl",
-                     "wgsl", "slang", "shader", "gd"], SLASH),
-    "py": PY,
-    **dict.fromkeys(["sh", "bash", "ps1", "rb", "pl", "r", "toml", "yaml", "yml", "nim"], HASH),
-    **dict.fromkeys(["lua", "sql", "hs"], DASH),
-}
-STRINGS = re.compile(r'r#*"[^"]*"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+ROOT = Path(__file__).resolve().parents[2]
+_CONF = ROOT / ".claude" / "stack.json"
+CONF = json.loads(_CONF.read_text()).get("comment_law", {}) if _CONF.exists() else {}
+EXT = tuple(CONF.get("extensions", []))
+LINE = CONF.get("line", "//")
+BLOCK_OPEN, BLOCK_CLOSE = CONF.get("block", ["/*", "*/"])
+DOC = tuple(CONF.get("doc_prefixes", ["///", "//!"]))
+BLOCK_DOC = tuple(CONF.get("block_doc_prefixes", ["/**", "/*!"]))
+EXEMPT = CONF.get("exempt_prefix", "SAFETY")
+RATIO = CONF.get("ratio", 0.05)
+MAX_BLOCK = CONF.get("max_block", 2)
+NON_ENGLISH_LABEL = CONF.get("non_english_label", "non-English character")
+NON_ENGLISH = re.compile(CONF.get("non_english", "[\u0400-\u04FF]"))
+DOC_RX = re.compile("|".join(re.escape(p) for p in DOC))
+COMMENT_START = (LINE, BLOCK_OPEN, "*")
 
 
-def classify(lines, st):
-    """Per line: ('doc' | 'comment' | None, text)."""
+def strip_strings(line):
+    # drop string/char literals so a marker inside code is not taken for a comment
+    return re.sub(r'r#*"[^"]*"#*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', '""', line)
+
+
+def classify(lines):
+    """Per line: 'doc', 'comment', or None, plus the comment text for a comment line."""
     out = []
-    in_block = None
-    in_triple = None
-    block = st["block"]
-    for n, raw in enumerate(lines):
+    in_block = None  # 'doc' or 'comment' while inside a block comment
+    for raw in lines:
         s = raw.strip()
-        if in_triple:
-            out.append(("doc", s))
-            if raw.count(in_triple) % 2:
-                in_triple = None
-            continue
-        if st.get("triple"):
-            quote = next((q for q in ('"""', "'''") if q in raw), None)
-            if quote:
-                out.append(("doc" if s.startswith(quote) else None, s))
-                in_triple = quote if raw.count(quote) % 2 else None
-                continue
         if in_block:
             out.append((in_block, s))
-            if block[1] in s:
+            if BLOCK_CLOSE in s:
                 in_block = None
             continue
-        if n == 0 and s.startswith("#!") and not s.startswith("#!["):
-            out.append((None, s))
-            continue
-        if block and s.startswith(block[0]):
-            kind = "doc" if s.startswith(st["block_doc"]) else "comment"
-            out.append((kind, s))
-            if block[1] not in s[len(block[0]):]:
-                in_block = kind
-            continue
-        if st["doc"] and s.startswith(st["doc"]):
+        if s.startswith(DOC):
             out.append(("doc", s))
             continue
-        if s.startswith(st["line"]):
+        if s.startswith(LINE):
             out.append(("comment", s))
             continue
-        code = STRINGS.sub('""', raw)
-        cut = code.find(st["line"])
-        if cut >= 0 and not (st["doc"] and code[cut:].startswith(st["doc"])):
-            out.append(("comment", code[cut:]))
+        if s.startswith(BLOCK_OPEN):
+            kind = "doc" if s.startswith(BLOCK_DOC) else "comment"
+            out.append((kind, s))
+            if BLOCK_CLOSE not in s[len(BLOCK_OPEN):]:
+                in_block = kind
+            continue
+        code = strip_strings(raw)
+        if LINE in code and not DOC_RX.search(code):
+            out.append(("comment", code[code.index(LINE):]))  # trailing comment
             continue
         out.append((None, s))
     return out
 
 
 def check(path, text):
-    st = STYLES.get(Path(path).suffix.lstrip(".").lower())
-    lines = text.splitlines()
-    if st is None or not lines:
-        return []
     errs = []
-    cls = classify(lines, st)
+    lines = text.splitlines()
+    if not lines:
+        return errs
+    cls = classify(lines)
     for i, (kind, s) in enumerate(cls):
-        if kind and CYR.search(s):
-            errs.append(f"{path}:{i + 1}: Cyrillic in a comment")
-    first = next((i for i, (k, s) in enumerate(cls) if s and (i or not s.startswith("#!") or s.startswith("#!["))), None)
-    if first is not None and cls[first][0] == "comment" and lines[first].strip() == cls[first][1]:
-        errs.append(f"{path}:{first + 1}: file header comment")
+        if kind and NON_ENGLISH.search(s):
+            errs.append(f"{path}:{i + 1}: {NON_ENGLISH_LABEL} in a comment")
+    first = next((i for i, (_, s) in enumerate(cls) if s), None)
+    if first is not None and cls[first][0] == "comment":
+        errs.append(f"{path}:{first + 1}: file header comment (only a `{DOC[-1]}` a rule asks for)")
     i = 0
     while i < len(cls):
-        if cls[i][0] == "comment" and lines[i].strip() == cls[i][1]:
+        if cls[i][0] == "comment" and lines[i].strip().startswith(COMMENT_START):
             j = i
-            while j < len(cls) and cls[j][0] == "comment" and lines[j].strip() == cls[j][1]:
+            while j < len(cls) and cls[j][0] == "comment" and lines[j].strip().startswith(COMMENT_START):
                 j += 1
-            if j - i > MAX_BLOCK and "SAFETY" not in cls[i][1]:
+            if j - i > MAX_BLOCK and not cls[i][1].lstrip("/ *").startswith(EXEMPT):
                 errs.append(f"{path}:{i + 1}: comment of {j - i} lines (max {MAX_BLOCK})")
             i = j
         else:
             i += 1
     n = sum(1 for k, _ in cls if k == "comment")
     if n > RATIO * len(lines):
-        errs.append(f"{path}: {n} comment lines of {len(lines)} = {100 * n / len(lines):.1f}% (max 5%)")
+        errs.append(f"{path}: {n} comment lines of {len(lines)} = {100 * n / len(lines):.1f}% (max {100 * RATIO:.0f}%)")
     return errs
 
 
 def staged():
     names = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-                           capture_output=True, text=True, check=True).stdout.split("\n")
-    for n in filter(None, names):
-        if Path(n).suffix.lstrip(".").lower() in STYLES:
+                           capture_output=True, text=True, check=True).stdout.split()
+    for n in names:
+        if n.endswith(EXT):
             yield n, subprocess.run(["git", "show", f":{n}"], capture_output=True, text=True, check=True).stdout
 
 
 def on_disk(paths):
     for p in paths:
-        yield p, Path(p).read_text(encoding="utf-8")
+        if p.endswith(EXT):
+            with open(p, encoding="utf-8") as f:
+                yield p, f.read()
 
 
 def main(argv):
     files = staged() if argv[:1] == ["--staged"] else on_disk(argv)
-    errs = [e for p, t in files for e in check(p, t)]
+    errs = [e for p, t in files for e in check(p, t)] if EXT else []
     if errs:
-        print("comment law (AGENTS.md `## Comments`) broken:", file=sys.stderr)
+        print("comment law (.claude/skills/review/rules.md `## comments`) broken:", file=sys.stderr)
         print("\n".join(errs), file=sys.stderr)
         return 1
     return 0
