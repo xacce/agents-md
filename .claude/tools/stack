@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""stack: keep this repo's stack files and the shared stack repo (agents-md) byte-identical.
+
+Stack files = tracked files under `.claude/hooks`, `.claude/tools`, `.claude/agents`, `.claude/skills` and `.claude/settings.json`;
+the shared repo's own docs and config (`.claude/AGENTS.md`, `.claude/CLAUDE.md`, `.claude/stack.json`) are never compared.
+
+  stack check [--no-fetch]        list differences with the shared repo; exit 1 if any
+  stack push -m MESSAGE [--delete]
+                                  copy this repo's stack files into the shared repo, check them (project words, agent docs lint),
+                                  commit, push; a file only in the shared repo is refused unless --delete removes it there
+  stack pull                      copy the shared repo's stack files here (files only here are listed, never deleted)
+
+Config: `.claude/stack.json`, object `shared` (all keys optional).
+  shared.repo       GitHub repo of the shared stack; default `xacce/agents-md`
+  shared.clone      local clone, `~` expanded; default `~/.cache/agents-md` (cloned on first use)
+  shared.forbidden  words that never go into the shared repo (project names), case-insensitive
+  shared.skip       paths ignored by check/push/pull, a dir prefix covers its files (project-only files, shared files kept elsewhere)
+"""
+import argparse
+import filecmp
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+REPO = HERE.parents[2]
+CONFIG_FILE = REPO / ".claude" / "stack.json"
+CONFIG = (json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}).get("shared", {})
+SHARED_REPO = CONFIG.get("repo", "xacce/agents-md")
+CLONE = Path(CONFIG.get("clone", "~/.cache/agents-md")).expanduser()
+FORBIDDEN = [w for w in CONFIG.get("forbidden", []) if w]
+SKIP = [s.rstrip("/") for s in CONFIG.get("skip", [])]
+DIRS = (".claude/hooks", ".claude/tools", ".claude/agents", ".claude/skills")
+FILES = (".claude/settings.json",)
+OWN_DOCS = {".claude/AGENTS.md", ".claude/CLAUDE.md", ".claude/stack.json"}
+
+
+def die(msg: str, code: int = 1):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def git(cwd: Path, *args: str, check: bool = True) -> str:
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if check and r.returncode:
+        die(f"git {' '.join(args)} in {cwd}: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def skipped(rel: str) -> bool:
+    return any(rel == s or rel.startswith(s + "/") for s in SKIP)
+
+
+def stack_files(root: Path) -> set[str]:
+    listed = git(root, "ls-files", "-co", "--exclude-standard", "--", *DIRS, *FILES).split("\n")
+    return {f for f in listed if f and (root / f).is_file() and f not in OWN_DOCS and not skipped(f)}
+
+
+def clone(fetch: bool):
+    if not (CLONE / ".git").exists():
+        CLONE.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(["gh", "repo", "clone", SHARED_REPO, str(CLONE), "--", "-q"], capture_output=True, text=True)
+        if r.returncode:
+            die(f"gh repo clone {SHARED_REPO}: {r.stderr.strip()}")
+    elif fetch:
+        if git(CLONE, "status", "--porcelain"):
+            die(f"{CLONE} has uncommitted changes: commit or drop them there first")
+        git(CLONE, "pull", "--ff-only", "-q")
+
+
+def compare() -> tuple[list[str], list[str], list[str]]:
+    ours, theirs = stack_files(REPO), stack_files(CLONE)
+    differ = sorted(f for f in ours & theirs if not filecmp.cmp(REPO / f, CLONE / f, shallow=False))
+    return differ, sorted(ours - theirs), sorted(theirs - ours)
+
+
+def report(differ: list[str], only_here: list[str], only_shared: list[str]) -> bool:
+    for f in differ:
+        print(f"differs: {f}")
+    for f in only_here:
+        print(f"only here: {f}")
+    for f in only_shared:
+        print(f"only shared: {f}")
+    return bool(differ or only_here or only_shared)
+
+
+def copy(src: Path, dst: Path, rel: str):
+    (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src / rel, dst / rel)
+
+
+def project_words(files: list[str]) -> list[str]:
+    if not FORBIDDEN:
+        return []
+    word = re.compile("|".join(re.escape(w) for w in FORBIDDEN), re.I)
+    hits = []
+    for rel in files:
+        for n, line in enumerate((CLONE / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if word.search(line):
+                hits.append(f"{rel}:{n}: {line.strip()[:120]}")
+    return hits
+
+
+def cmd_check(a):
+    clone(fetch=not a.no_fetch)
+    if report(*compare()):
+        sys.exit(1)
+    print(f"stack identical with {SHARED_REPO}")
+
+
+def cmd_push(a):
+    clone(fetch=True)
+    differ, only_here, only_shared = compare()
+    if only_shared and not a.delete:
+        report([], [], only_shared)
+        die("files above exist only in the shared repo: `stack pull` takes them, `--delete` removes them there")
+    changed = differ + only_here
+    if not changed and not only_shared:
+        print(f"stack identical with {SHARED_REPO}, nothing to push")
+        return
+    for rel in changed:
+        copy(REPO, CLONE, rel)
+    for rel in only_shared:
+        (CLONE / rel).unlink()
+    hits = project_words(changed)
+    lint = subprocess.run([sys.executable, str(CLONE / ".claude/hooks/agent_docs_lint.py"), "--all"], cwd=CLONE,
+                          capture_output=True, text=True)
+    if hits or lint.returncode:
+        git(CLONE, "checkout", "-q", "--", ".")
+        git(CLONE, "clean", "-fdq", "--", ".claude")
+        die("refused, the shared repo is left as it was:\n" + "\n".join(
+            [f"project word: {h}" for h in hits] + ([lint.stdout.strip()] if lint.returncode else [])))
+    git(CLONE, "add", "-A", "--", ".claude")
+    git(CLONE, "commit", "-q", "-m", a.message)
+    git(CLONE, "push", "-q")
+    report(differ, only_here, only_shared)
+    print(f"pushed to {SHARED_REPO}: {git(CLONE, 'log', '--oneline', '-1').strip()}")
+
+
+def cmd_pull(a):
+    clone(fetch=True)
+    differ, only_here, only_shared = compare()
+    for rel in differ + only_shared:
+        copy(CLONE, REPO, rel)
+    report(differ, only_here, only_shared)
+    if only_here:
+        print("files only here are kept; `stack push` shares them")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="stack", description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("check")
+    s.add_argument("--no-fetch", action="store_true")
+    s.set_defaults(fn=cmd_check)
+    s = sub.add_parser("push")
+    s.add_argument("-m", "--message", required=True)
+    s.add_argument("--delete", action="store_true")
+    s.set_defaults(fn=cmd_push)
+    sub.add_parser("pull").set_defaults(fn=cmd_pull)
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
