@@ -27,5 +27,6 @@ agent: general-purpose
 - task changes: per issue, what its body must say now (design + `## Needs` lines).
 - new subtasks: title + one-line scope + place in the epic order.
 - refactors: path + change + need served.
-- product choices for the user: only points that are not technology; one line each.
+- product choices for the user: only points that are not technology and that neither the current code nor a recorded decision answers; one line each.
+- what the product already does is a covered need, never a product choice.
 - no praise, no summary.
