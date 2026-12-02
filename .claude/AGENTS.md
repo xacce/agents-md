@@ -6,18 +6,18 @@
 - copy with the same paths: `hooks/`, `tools/`, `skills/*`, `agents/needs-blind.md`, `settings.json`; take only what the repo uses
 - project-only files, never here: `.claude/stack.json`, `.claude/review/*.md`, `.claude/release/steps.md`
 - `.claude/*` gitignored in the repo: whitelist the copied paths and the project-only dirs and `stack.json`
-- `settings.json`: every hook as `python3 "$CLAUDE_PROJECT_DIR/.claude/..."`; a repo without quests drops the slot and quest guard entries
-- slot and quest tools find the main checkout through the git common dir: a hook run from a slot acts on the main checkout
+- `settings.json`: every hook as `python3 "$CLAUDE_PROJECT_DIR/.claude/..."`; a repo without slots drops the slot hook entries
+- the slot tool finds the main checkout through the git common dir: a hook run from a slot acts on the main checkout
 - comment law: no hook; `python3 .claude/hooks/comment_law.py FILE...` at the epic end pass, needs `comment_law.extensions`
 - skill `release` needs skill `changelog`
 
 ## .claude/stack.json
-- one JSON object, every key optional; the docstring of each tool lists its keys: `tools/slot`, `tools/quest`, `hooks/agent_docs_lint.py`, `hooks/comment_law.py`
+- one JSON object, every key optional; the docstring of each tool lists its keys: `tools/slot`, `hooks/agent_docs_lint.py`, `hooks/comment_law.py`
 - the project folder is the main checkout of the repo a tool lives in; no path is hard-coded
 - runner of builds (remote machine): object `remote` of `tools/slot`; without it everything runs locally
 
 ## project files read by the shared skills
-- `.claude/review/*.md`: project rules for skills `review`, `accept`, `quests`, `needs*`; one topic per file; a language file is named by the language
+- `.claude/review/*.md`: project rules for skills `review`, `needs*`; one topic per file; a language file is named by the language
 - `.claude/release/steps.md`: release steps for skill `release`
 - project rules never repeat a shared rule; a project line wins on a clash
 
