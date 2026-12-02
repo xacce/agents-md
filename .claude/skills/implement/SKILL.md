@@ -45,7 +45,7 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 
 ## handover
 - review clean -> the project handover (full run, heavy) -> merge into main, push -> `slot release` -> epic closed.
-- tails: new plain issues in English, never in the epic.
+- tails: new plain issues in English: the problem + findings under `Notes (found while discussing; may help, not a plan)`; never how; never in the epic.
 
 ## banned
 - quests, acceptance runs, review per stage, status comments, non-English text in issues.

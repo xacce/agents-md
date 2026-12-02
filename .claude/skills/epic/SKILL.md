@@ -7,9 +7,10 @@ description: Write or rewrite an epic issue - the feature it delivers, what to b
 
 ## shape (issue body, English)
 - `## Feature`: what the consumer has at the end, as one feature; the goal of the epic.
-- `## Description`: what has to be built, plain text; every agreement of the discussion in it; no task list, no checklist.
+- `## Description`: the problem and what has to exist at the end, plain text; every agreement of the discussion in it; never how: no steps, no task list, no "do X in Y".
 - `## Needs`: the needs list of skill `needs`, one line per need.
-- `## Wishes`: last section; what should be seen working, e.g. "make sure X goes through the whole cycle from A to B"; never the word test, no test or file names.
+- `## Notes`: optional; findings of the discussion (code seen, causes, traps); first line exactly `Notes (found while discussing; may help, not a plan)`.
+- `## Wishes`: last of the owner's sections; what should be seen working, e.g. "make sure X goes through the whole cycle from A to B"; never the word test, no test or file names.
 - `## Stages`: absent at creation; the implementer (skill `implement`) owns it.
 
 ## rules
@@ -19,5 +20,5 @@ description: Write or rewrite an epic issue - the feature it delivers, what to b
 - before saving a rewrite: every agreement of the discussion is listed and found in the new body.
 
 ## banned
-- quests, tasks, task checklists, acceptance lines, acceptance tests, rails tables, dependency lists.
+- how-to anywhere: steps, file edit lists, plans; quests, tasks, task checklists, acceptance lines, acceptance tests, rails tables, dependency lists.
 - status, progress or log comments on the issue.
