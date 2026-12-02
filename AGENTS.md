@@ -13,8 +13,9 @@
 - a slot is always freed: hooks park and free it when its session ends; idle slots are reclaimed
 
 ## tests
-- during work: build + own tests only; never neighbour units' tests, full runs or heavy (>= 1 s, marked and named heavy)
-- epic end: changed + dependent tested -> review over diff parts until clean -> size/comment pass -> handover, parallel over free slots: full build, full tests, heavy parts
+- during work: build + own tests only; never neighbour units' tests or full runs; heavy (>= 1 s, marked and named heavy) only the one of the feature in work
+- epic end: changed + dependent tested -> review over diff parts until clean -> size/comment pass -> handover, parallel over free slots: full build, full tests; never heavy
+- heavy: all of them run only before a release publish (skill `release`)
 - red test = reported as is; never fit results to tests; runtime code never bends to tests (no conditions, flags, paths for tests)
 - no mockup in tests: test data passes through the product's own pipeline; a missing pipeline is built, never mocked
 - a feature is done only through a direct path through the product, start to end, covering all it declares
