@@ -44,7 +44,8 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 - a rejected finding: rejected with a reason in the orchestrator's decision, never dropped silently.
 
 ## handover
-- review clean -> the project handover (full run, heavy) -> merge into main, push -> `slot release` -> epic closed.
+- review clean -> the project handover (full run, lint, heavy) -> merge into main, push -> `slot release` -> epic closed.
+- handover runs in parallel over every free slot at the branch head (full run, lint, heavy parts each in its own slot); never one slot in a row.
 - tails: new plain issues in English: the problem + findings under `Notes (found while discussing; may help, not a plan)`; never how; never in the epic.
 
 ## banned
