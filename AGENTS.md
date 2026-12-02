@@ -14,7 +14,7 @@
 
 ## tests
 - during work: build + own tests only; never neighbour units' tests, full runs or heavy (>= 1 s, marked and named heavy)
-- epic end: changed + dependent units tested, no heavy -> review over diff parts until clean -> size and comment pass -> handover in parallel over free slots: full build, full tests, heavy parts
+- epic end: changed + dependent tested -> review over diff parts until clean -> size/comment pass -> handover, parallel over free slots: full build, full tests, heavy parts
 - red test = reported as is; never fit results to tests; runtime code never bends to tests (no conditions, flags, paths for tests)
 - no mockup in tests: test data passes through the product's own pipeline; a missing pipeline is built, never mocked
 - a feature is done only through a direct path through the product, start to end, covering all it declares
