@@ -8,7 +8,7 @@ agent: general-purpose
 # needs-directed
 
 ## input
-- $ARGUMENTS: area + issue numbers (epic, tasks). Read the issues with comments, the code of the area and of every subsystem it touches, nearest AGENTS.md.
+- $ARGUMENTS: area + the epic issue number. Read the issues with comments, the code of the area and of every subsystem it touches, nearest AGENTS.md.
 - no issues -> the area as the code has it; no code -> the design from the issues only.
 - issues: `gh issue view <n> --comments` from the project folder. No build, no remote runner.
 - project consumer classes, rails, subsystems: `.claude/review/*.md` when present; they add to the classes below.
@@ -36,5 +36,5 @@ agent: general-purpose
 ## output
 - per need: `- need — consumer — status: covered | missing | crutch | contradicts — where (issue or path:line) — embedding: owner + how`.
 - design changes: what the issues must say instead, one line each.
-- new subtasks and refactors of existing code, one line each.
+- design changes and refactors of existing code, one line each.
 - most fundamental first; no praise, no questions back.

@@ -1,6 +1,6 @@
 # review rules
 
-- reader: the quest agent before writing code and the reviewer at acceptance; one set of rules for both.
+- reader: the agent before writing code and the reviewer; one set of rules for both.
 - project rules: `.claude/review/*.md` of the repo add to these; language files are `<language>.md` there.
 - severity: `critical` where a line says so, else `major`; `minor` only for seam code the task did not change.
 
@@ -9,7 +9,8 @@
 - banned: one-off path for one caller, test-only branch in runtime code, special case for a fixture, magic constant instead of a contract.
 - banned: bypass of the subsystem that owns the concern.
 - banned: duplicate mechanism; second source of truth (own refcount, cache, key map) for data another layer owns.
-- each `## Needs` line of the issue is served by the code, not by a side path.
+- each `## Needs` line of the epic is served by the code, not by a side path.
+- banned: silent killers: a failure swallowed, ignored or turned into a default; it is returned or reported once with its cause.
 - reachable from the real pipeline of the product, not only from a test rig.
 
 ## layers
@@ -39,25 +40,24 @@
 - shaped for the consumer class, not the one current caller; review the whole surface the consumer sees after the change.
 
 ## tests
-- unit tests are needed; a feature is never accepted without a path through the product.
-- acceptance of any feature: update or write a direct path through the product, from its start to its end, covering all the quest feature declares.
-- acceptance test: runs the feature through the product on each rail it declares.
+- rules of writing tests: skill `write-tests`; every line binds the reviewer too.
+- tests are needed; a feature is never done without a path through the product, start to end, covering what the epic declares.
 - critical: a mockup in tests; all test data passes through the product's own pipeline.
 - the only allowed mockup: data that passed a confirmed step of that pipeline; the project files name the step.
 - banned: a mockup in place of a missing pipeline or of an expensive or slow test; a missing pipeline is built.
 - GOLDEN: never fit results to tests: red test = report as is; no tuning, rule or patch to turn it green.
 - GOLDEN: runtime code never bends to tests: no conditions, flags or paths for test situations.
-- heavy tests (>= 1 s): marked and named heavy; never in a quest, only at the epic handover.
+- heavy tests (>= 1 s): marked and named heavy; never during work, only at the epic handover.
 
 ## comments
 - no file header comments (doc comments a rule asks for stay); English only.
 - comment only what code can't say: why, invariant, non-obvious constraint; never restate code.
 - <= 2 lines per comment; comment lines <= 5% of file lines; docs of public items are not comments.
-- guard: `.claude/hooks/comment_law.py` over the epic's touched sources at the epic end pass only; never a quest finding.
+- guard: `.claude/hooks/comment_law.py` over the epic's touched sources at the epic end.
 
 ## split
 - size limits: file <= 1000 lines, build unit <= 10,000 lines (tests count, generated files not); a file past 600 with a second concern -> split.
-- size is checked at the epic end pass only; never a quest finding.
+- size is checked at the epic end.
 - by responsibility: one purpose per part, name = content; banned: `part1`/`part2`, `utils`/`misc` dumps, cuts through one piece of logic.
 - split = architecture task (what each part owns, its interface, dependency direction), not a cut to fit the limit.
 - trace of one part inside another (wrapper, re-export, alias, copy, leftover field/import, "moved to" comment) = wrong boundary.

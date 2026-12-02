@@ -1,7 +1,7 @@
 ---
 name: review
-description: Review a change (scope in args - commits, diff range, modules or files, quest issue) against the review rules - embedding, layers, leaks, rails, public API, tests through the product, comments, split, language rules; returns a fix list. Run by skill `accept`, at the end of every stage/epic and when the user asks. Reports only, edits nothing.
-model: sonnet
+description: Review a change (scope in args - commits, diff range, modules or files, epic issue) against the review rules - embedding, layers, leaks, rails, public API, silent killers, tests, comments, split, language rules; returns a fix list. Run by skill `implement` over parts of the epic diff and when the user asks. Reports only, edits nothing.
+model: opus
 context: fork
 agent: general-purpose
 ---
@@ -9,14 +9,14 @@ agent: general-purpose
 # review
 
 ## scope
-- input: $ARGUMENTS (commit range / files / modules / quest issue). No args -> `git diff HEAD` + untracked.
+- input: $ARGUMENTS (commit range / files / modules / epic issue). No args -> `git diff HEAD` + untracked.
 - review: code changed by the task + existing code at its seams (callers, callees, contracts); seam code below the bar -> fix it too.
 - rest of the repo -> out of scope; project scope lines: `.claude/review/*.md`.
 
 ## read first
-- rules: `rules.md` in this skill's dir, every line.
+- rules: `rules.md` in this skill's dir, every line; skills `write-code` and `write-tests`, every line.
 - project rules: every `.claude/review/*.md` of the repo; the language file `<language>.md` there for each changed language.
-- task issue(s) in args: `gh issue view <n> --comments`; `## Acceptance`, `## Rails`, `## Needs` = what is checked.
+- epic issue in args: `gh issue view <n>`; `## Feature`, `## Description`, `## Needs`, `## Wishes` = what is checked.
 - nearest `AGENTS.md` per changed module dir, upward to repo root.
 - doc named in the issue: its decisions = law; deviation = finding.
 
@@ -26,10 +26,12 @@ agent: general-purpose
 
 ## check
 - every section of `rules.md`, the project files and the language file, over the change and its seams.
-- the issue's `## Acceptance`, `## Rails`, `## Needs` lines.
+- the issue: the feature real and whole, every `## Needs` line served, every wish seen working; a part claimed done and not done = finding.
+- every test in the change: fails when the thing it names is broken; else a fake = finding.
 - public API: the whole surface a consumer sees after the change, not only the diff lines.
 
 ## output
 - no edits, no git, no praise, no summary of what is good.
+- English, no prose.
 - list, most severe first: `- [sev: critical|major|minor] [rules: <section>] path:line — defect — required change`.
 - end: `verdict: clean | fix-required`, count per severity.
