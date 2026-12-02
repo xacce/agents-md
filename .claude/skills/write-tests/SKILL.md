@@ -17,4 +17,4 @@ description: Rules for every agent writing or changing tests - what a test prove
 - fitting results to tests: changing expected values, loosening asserts, accepting any message, deleting cases or parts of a case to turn it green.
 - changing product source so a test can pass: an `if`, flag, path or "not loaded" case in runtime because the test can not load or reach something.
 - faked proof: private hooks with injected values in place of the product path; asserts that can not fail; both branches of the code giving the same observed result.
-- heavy and long tests during work.
+- heavy and long tests during work, except the one of the feature in work, run to prove it works.

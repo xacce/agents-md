@@ -32,7 +32,7 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 - before its context grows large: done, next and open problems written into `## Stages`, so a fresh orchestrator continues from the issue.
 
 ## tests
-- during work: a child runs only the tests of the code it wrote; never tests of neighbour units; never heavy or long tests.
+- during work: a child runs only the tests of the code it wrote; never tests of neighbour units; heavy or long tests only the one of the feature it builds, to prove it works.
 - epic end, before review: the tests of every touched unit and of every unit depending on it (project rules name the command); no heavy, no long.
 - red = fixed at its cause by a child, under skill `write-tests`; never relaxed.
 
@@ -44,8 +44,8 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 - a rejected finding: rejected with a reason in the orchestrator's decision, never dropped silently.
 
 ## handover
-- review clean -> the project handover (full run, lint, heavy) -> merge into main, push -> `slot release` -> epic closed.
-- handover runs in parallel over every free slot at the branch head (full run, lint, heavy parts each in its own slot); never one slot in a row.
+- review clean -> the project handover (full run, lint; never heavy: they run at a release) -> merge into main, push -> `slot release` -> epic closed.
+- handover runs in parallel over every free slot at the branch head (full run and lint parts each in its own slot); never one slot in a row.
 - tails: new plain issues in English: the problem + findings under `Notes (found while discussing; may help, not a plan)`; never how; never in the epic.
 
 ## banned
