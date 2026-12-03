@@ -22,6 +22,7 @@ description: Rules for every agent writing product code - the feature not the ch
 ## build
 - write all the changes of a step, then build once; several build, lint and test steps in one runner call.
 - never a separate runner call per command when one call can run them in sequence.
+- runner calls run in the foreground; a turn never ends waiting on a build, a test or a monitor.
 
 ## report
 - English, no prose, the format the brief gives.

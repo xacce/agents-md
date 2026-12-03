@@ -17,6 +17,8 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 
 ## stages
 - at the start: `## Stages` in the epic body, a few stages with a checkbox each; a stage = a coherent part one child can finish.
+- the first stage: every wish written as a test through the product (heavy included), red before the code; each later stage names the wishes it turns green.
+- a stage is checked only when its wishes are seen working through the product; a wish red after its stage stops the next stage.
 - the stage in work is marked; a finished stage is checked.
 - banned: splitting into many small stages; a stage per function, file or fix.
 - the epic body is the only progress record; no status comments, logs or reports in issues.
@@ -27,6 +29,9 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 - brief: English, no prose: epic issue, stage, slot path, branch, the problem and the epic needs it serves, skills `write-code` and `write-tests`, the report format below.
 - report: English, no prose, at most 15 lines: per need works / does not work and why, commits, tests run with result, open problems; never a restatement of the brief.
 - a finished stage ends its child; the next stage gets a fresh child with a fresh brief.
+- a report's "works" counts only after the orchestrator has seen the proving test green on the runner; an unseen claim is not done.
+- a review finding goes to the coder with the cause and the decision of how, from the deciding model; never a bare defect list.
+- a report starts the next step at once; no child, reviewer or free slot idle while work is open.
 
 ## own context
 - the orchestrator reads reports, not diffs, logs or whole files; large output goes to files on the runner and is read trimmed.
@@ -45,7 +50,7 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 - a rejected finding: rejected with a reason in the orchestrator's decision, never dropped silently.
 
 ## handover
-- review clean -> every wish seen working through the product (heavy included) -> handover (full run, lint) -> merge into main, push -> `slot release` -> epic closed.
+- review clean -> every wish seen working again at the branch head (heavy included) -> handover (full run, lint) -> merge into main, push -> `slot release` -> epic closed.
 - handover runs in parallel over every free slot at the branch head (full run and lint parts each in its own slot); never one slot in a row.
 - tails: new plain issues in English: the problem + findings under `Notes (found while discussing; may help, not a plan)`; never how; never in the epic.
 
