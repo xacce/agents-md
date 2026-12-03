@@ -22,7 +22,8 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 - the epic body is the only progress record; no status comments, logs or reports in issues.
 
 ## children
-- code-writing model: the project rules name it.
+- code-writing model: the project rules name it; the coder writes code, how to write it is decided before it starts by the deciding model the project rules name.
+- causes are found by the deciding model, never by the coder; the coder gets the cause and the decision.
 - brief: English, no prose: epic issue, stage, slot path, branch, the problem and the epic needs it serves, skills `write-code` and `write-tests`, the report format below.
 - report: English, no prose, at most 15 lines: per need works / does not work and why, commits, tests run with result, open problems; never a restatement of the brief.
 - a finished stage ends its child; the next stage gets a fresh child with a fresh brief.
