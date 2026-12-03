@@ -23,8 +23,8 @@ description: Lead one epic from start to merge as its single orchestrator - stag
 
 ## children
 - code-writing model: the project rules name it.
-- brief: English, no prose: epic issue, stage, slot path, branch, what to build, the seams to read, skills `write-code` and `write-tests`, the report format below.
-- report: English, no prose, at most 15 lines: per item done / not done, commits, tests run with result, open problems; never a restatement of the brief.
+- brief: English, no prose: epic issue, stage, slot path, branch, the problem and the epic needs it serves, skills `write-code` and `write-tests`, the report format below.
+- report: English, no prose, at most 15 lines: per need works / does not work and why, commits, tests run with result, open problems; never a restatement of the brief.
 - a finished stage ends its child; the next stage gets a fresh child with a fresh brief.
 
 ## own context

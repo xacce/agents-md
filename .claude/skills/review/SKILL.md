@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review a change (scope in args - commits, diff range, modules or files, epic issue) against the review rules - embedding, layers, leaks, rails, public API, silent killers, tests, comments, split, language rules; returns a fix list. Run by skill `implement` over parts of the epic diff and when the user asks. Reports only, edits nothing.
+description: Review a change (scope in args - commits, diff range, modules or files, epic issue) against the review rules - embedding, layers, leaks, rails, public API, silent killers, tests, comments, split, language rules; returns a defect list. Run by skill `implement` over parts of the epic diff and when the user asks. Reports only, edits nothing.
 model: opus
 context: fork
 agent: general-purpose
@@ -33,5 +33,5 @@ agent: general-purpose
 ## output
 - no edits, no git, no praise, no summary of what is good.
 - English, no prose.
-- list, most severe first: `- [sev: critical|major|minor] [rules: <section>] path:line — defect — required change`.
+- list, most severe first: `- [sev: critical|major|minor] [rules: <section>] path:line — defect — the rule or epic need it breaks`.
 - end: `verdict: clean | fix-required`, count per severity.
