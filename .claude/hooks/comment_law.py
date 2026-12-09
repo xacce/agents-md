@@ -11,7 +11,7 @@ Config: object `comment_law` of `.claude/stack.json`; without it no file is chec
   block             [open, close] block comment markers; default ["/*", "*/"]
   doc_prefixes      line doc comment prefixes; default ["///", "//!"]
   block_doc_prefixes  block doc comment prefixes; default ["/**", "/*!"]
-  exempt_prefix     a comment block starting with it may exceed max_block; default `SAFETY`
+  exempt_prefix     a comment block starting with it may exceed max_block and does not count toward ratio; default `SAFETY`
   non_english       regex of characters banned in comments; default Cyrillic
   non_english_label name of those characters in messages; default `non-English character`
   ratio             max share of comment lines; default 0.05
@@ -91,18 +91,21 @@ def check(path, text):
     first = next((i for i, (_, s) in enumerate(cls) if s), None)
     if first is not None and cls[first][0] == "comment":
         errs.append(f"{path}:{first + 1}: file header comment (only a `{DOC[-1]}` a rule asks for)")
+    exempt = 0
     i = 0
     while i < len(cls):
         if cls[i][0] == "comment" and lines[i].strip().startswith(COMMENT_START):
             j = i
             while j < len(cls) and cls[j][0] == "comment" and lines[j].strip().startswith(COMMENT_START):
                 j += 1
-            if j - i > MAX_BLOCK and not cls[i][1].lstrip("/ *").startswith(EXEMPT):
+            if cls[i][1].lstrip("/ *").startswith(EXEMPT):
+                exempt += j - i
+            elif j - i > MAX_BLOCK:
                 errs.append(f"{path}:{i + 1}: comment of {j - i} lines (max {MAX_BLOCK})")
             i = j
         else:
             i += 1
-    n = sum(1 for k, _ in cls if k == "comment")
+    n = sum(1 for k, _ in cls if k == "comment") - exempt
     if n > RATIO * len(lines):
         errs.append(f"{path}: {n} comment lines of {len(lines)} = {100 * n / len(lines):.1f}% (max {100 * RATIO:.0f}%)")
     return errs
