@@ -56,7 +56,7 @@
 - guard: `.claude/hooks/comment_law.py` over the epic's touched sources at the epic end.
 
 ## split
-- size limits: file <= 1000 lines, build unit <= 10,000 lines (tests count, generated files not); a file past 600 with a second concern -> split.
+- size limits: file <= 1000 lines, build unit within the project's size limit (tests count, generated files not); a file past 600 with a second concern -> split.
 - size is checked at the epic end.
 - by responsibility: one purpose per part, name = content; banned: `part1`/`part2`, `utils`/`misc` dumps, cuts through one piece of logic.
 - split = architecture task (what each part owns, its interface, dependency direction), not a cut to fit the limit.
