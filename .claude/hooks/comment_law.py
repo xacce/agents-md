@@ -16,7 +16,9 @@ Config: object `comment_law` of `.claude/stack.json`; without it no file is chec
   non_english_label name of those characters in messages; default `non-English character`
   ratio             max share of comment lines; default 0.05
   max_block         max lines of one comment; default 2
+  skip_globs        path globs never checked (vendored upstream code), e.g. ["third_party/**"]
 """
+import fnmatch
 import json
 import re
 import subprocess
@@ -34,6 +36,7 @@ BLOCK_DOC = tuple(CONF.get("block_doc_prefixes", ["/**", "/*!"]))
 EXEMPT = CONF.get("exempt_prefix", "SAFETY")
 RATIO = CONF.get("ratio", 0.05)
 MAX_BLOCK = CONF.get("max_block", 2)
+SKIP = CONF.get("skip_globs", [])
 NON_ENGLISH_LABEL = CONF.get("non_english_label", "non-English character")
 NON_ENGLISH = re.compile(CONF.get("non_english", "[\u0400-\u04FF]"))
 DOC_RX = re.compile("|".join(re.escape(p) for p in DOC))
@@ -122,6 +125,7 @@ def on_disk(paths):
 
 def main(argv):
     files = staged() if argv[:1] == ["--staged"] else on_disk(argv)
+    files = ((p, t) for p, t in files if not any(fnmatch.fnmatch(p, g) for g in SKIP))
     errs = [e for p, t in files for e in check(p, t)] if EXT else []
     if errs:
         print("comment law (.claude/skills/review/rules.md `## comments`) broken:", file=sys.stderr)
