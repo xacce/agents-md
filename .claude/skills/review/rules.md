@@ -47,6 +47,7 @@
 - banned: a mockup in place of a missing pipeline or of an expensive or slow test; a missing pipeline is built.
 - GOLDEN: never fit results to tests: red test = report as is; no tuning, rule or patch to turn it green.
 - GOLDEN: runtime code never bends to tests: no conditions, flags or paths for test situations.
+- a test outside an area never lists every area's items by name
 - heavy tests (>= 1 s): marked and named heavy; never during work, only at the epic handover.
 
 ## comments
