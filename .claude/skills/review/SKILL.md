@@ -27,6 +27,11 @@ agent: general-purpose
 ## check
 - every section of `rules.md`, the project files and the language file, over the change and its seams.
 - the issue: the feature real and whole, every `## Needs` line served, every wish seen working; a part claimed done and not done = finding.
+- the task or issue description, line by line, followed through the real code (real callers and commands, not test stubs).
+- each line tried to break with the cases it names or implies: missing or empty input, an error from a callee, other work at the same time.
+- what the diff changes, followed to everything that uses it: a bug it causes elsewhere (a caller, another module, a flow that worked before) = finding.
+- a bug finding says how it fails in normal use; reproduce it when cheap.
+- no finding: hypotheticals (a crash between two writes, another version running beside, numbers at some scale).
 - every test in the change: fails when the thing it names is broken; else a fake = finding.
 - public API: the whole surface a consumer sees after the change, not only the diff lines.
 
