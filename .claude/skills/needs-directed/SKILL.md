@@ -8,7 +8,7 @@ agent: general-purpose
 # needs-directed
 
 ## input
-- $ARGUMENTS: area + the epic issue number. Read the issues with comments, the code of the area and of every subsystem it touches, nearest AGENTS.md.
+- $ARGUMENTS: area + the epic issue number. Read the issues with comments, the code of the area and of every subsystem it touches, nearest AGENTS.md or catalog area.
 - no issues -> the area as the code has it; no code -> the design from the issues only.
 - issues: `gh issue view <n> --comments` from the project folder. No build, no remote runner.
 - project consumer classes, rails, subsystems: `.claude/review/*.md` when present; they add to the classes below.

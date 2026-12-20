@@ -6,7 +6,7 @@ description: Rules for every agent writing product code - the feature not the ch
 # write-code
 
 ## read first
-- `.claude/skills/review/rules.md`, every `.claude/review/*.md`, AGENTS.md on the path to each file you edit.
+- `.claude/skills/review/rules.md`, every `.claude/review/*.md`, AGENTS.md on the path to each file you edit (or its catalog area, if root AGENTS.md routes there).
 - tests you write: skill `write-tests`.
 
 ## the work

@@ -30,6 +30,7 @@ Reader: an agent about to change code in this dir. It reads the code itself; the
 - AGENTS.md <= 40 lines; SKILL.md <= 60. Over -> cut what code shows first, then split by responsibility.
 - next to each AGENTS.md: CLAUDE.md = `@AGENTS.md` (imports only).
 - no AGENTS.md for a dir with nothing non-obvious; delete one that becomes empty (and its CLAUDE.md, and links to it).
+- root AGENTS.md routes dir rules to a knowledge catalog: no nested AGENTS.md; dir rules = catalog text of its area, same format.
 
 ## Guard
 - `.claude/hooks/agent_docs_lint.py` (PostToolUse hook in `.claude/settings.json`) rejects issue numbers, dates, tags, attributions, history words, long lines, long files.

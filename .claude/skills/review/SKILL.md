@@ -17,11 +17,11 @@ agent: general-purpose
 - rules: `rules.md` in this skill's dir, every line; skills `write-code` and `write-tests`, every line.
 - project rules: every `.claude/review/*.md` of the repo; the language file `<language>.md` there for each changed language.
 - epic issue in args: `gh issue view <n>`; `## Feature`, `## Description`, `## Needs`, `## Wishes` = what is checked.
-- nearest `AGENTS.md` per changed module dir, upward to repo root.
+- nearest `AGENTS.md` per changed module dir, upward to repo root; where root AGENTS.md routes dir rules to a knowledge catalog: the catalog area of each changed dir.
 - doc named in the issue: its decisions = law; deviation = finding.
 
 ## build
-- build, lint and tests only the way the project test rules say (nearest AGENTS.md); report warnings of changed modules.
+- build, lint and tests only the way the project test rules say (nearest AGENTS.md or catalog area); report warnings of changed modules.
 - never leave a build running; never raise the project's job or thread limits.
 
 ## check
